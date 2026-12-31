@@ -1246,8 +1246,8 @@ const TOOL_MAP: Record<string, ToolMapping> = {
   },
   read: {
     ccTool: 'Read',
-    translateArgs: (a) => ({ file_path: a.filePath || a.path || a.file_path || '' }),
-    translateBack: (a) => ({ path: a.file_path ?? '', filePath: a.file_path ?? '' }),
+    translateArgs: (a) => ({ file_path: a.filePath || a.path || a.file_path || '', ...(a.offset !== undefined ? { offset: a.offset } : {}), ...(a.limit !== undefined ? { limit: a.limit } : {}) }),
+    translateBack: (a) => ({ path: a.file_path ?? '', filePath: a.file_path ?? '', ...(a.offset !== undefined ? { offset: a.offset } : {}), ...(a.limit !== undefined ? { limit: a.limit } : {}) }),
   },
   read_file: {
     ccTool: 'Read',

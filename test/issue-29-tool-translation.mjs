@@ -45,7 +45,7 @@ const clientBody = {
     {
       name: 'read',
       description: 'Read a file',
-      input_schema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      input_schema: { type: 'object', properties: { path: { type: 'string' }, offset: { type: 'number' }, limit: { type: 'number' } }, required: ['path'] },
     },
   ],
 };
@@ -133,6 +133,46 @@ function parseSseEvents(text) {
     events.push({ eventType, data: parsed });
   }
   return events;
+}
+
+header('Read pagination survives history and both response paths');
+
+for (const pagination of [{ offset: 897, limit: 150 }, { offset: 0 }, { limit: 150 }, {}]) {
+  const label = JSON.stringify(pagination);
+  const { body, toolMap: readMap } = buildCCRequest({
+    ...clientBody,
+    messages: [
+      { role: 'user', content: 'Read the requested lines' },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_read', name: 'read', input: { path: '/tmp/plan.md', ...pagination } }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: 'Requested lines' }] },
+    ],
+  }, billingTag, cache1h, identity);
+  const history = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []).find(b => b.type === 'tool_use');
+  check(`read history preserves pagination ${label}`, JSON.stringify(history?.input) === JSON.stringify({ file_path: '/tmp/plan.md', ...pagination }));
+
+  const input = { file_path: '/tmp/plan.md', ...pagination };
+  const expected = JSON.stringify({ path: '/tmp/plan.md', filePath: '/tmp/plan.md', ...pagination });
+  const response = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_read', name: 'Read', input }] });
+  const result = JSON.parse(reverseMapResponse(response, readMap)).content[0];
+  check(`non-streaming read preserves pagination ${label}`, result.name === 'read' && JSON.stringify(result.input) === expected);
+
+  const partial = JSON.stringify(input);
+  const events = [
+    { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_read', name: 'Read', input: {} } },
+    ...[partial.slice(0, 20), partial.slice(20)].map(partial_json => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } })),
+    { type: 'content_block_stop', index: 0 },
+  ];
+  const mapper = createStreamingReverseMapper(readMap);
+  const decoder = new TextDecoder();
+  let output = '';
+  for (const event of events) {
+    output += decoder.decode(mapper.feed(new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)));
+  }
+  output += decoder.decode(mapper.end());
+  const parsed = parseSseEvents(output);
+  const start = parsed.find(e => e.data?.type === 'content_block_start');
+  const delta = parsed.find(e => e.data?.type === 'content_block_delta');
+  check(`streaming read preserves pagination ${label}`, start?.data?.content_block?.name === 'read' && delta?.data?.delta?.partial_json === expected);
 }
 
 // ── Test 3: Streaming reverse map for Bash → process ──

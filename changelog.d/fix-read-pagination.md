@@ -1,0 +1,1 @@
+- **Keep pagination arguments on lowercase `read` tool calls.** Preserve `offset` and `limit` in translated history and in streaming and non-streaming responses, so clients such as Pi can continue reading a truncated file instead of repeatedly reading its beginning.
