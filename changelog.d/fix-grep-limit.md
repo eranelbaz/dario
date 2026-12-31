@@ -1,0 +1,1 @@
+- **Honor grep match limits for clients such as Pi.** Translate Claude Code's `head_limit` to the client's declared `limit` field in responses and back in history, without changing clients that already declare `head_limit`.

@@ -2353,9 +2353,18 @@ export function buildCCRequest(
       // UNION set: identity must hold for a win32 client's PowerShell/Glob/Grep
       // even when dario itself runs on Linux (v4.8.136) — the exact-case check
       // still keeps a non-CC lowercase `glob`/`grep` on its TOOL_MAP alias.
-      const mapping = CC_NATIVE_NAMES_UNION.has(tool.name as string) || isMcpToolName(tool.name)
+      let mapping = CC_NATIVE_NAMES_UNION.has(tool.name as string) || isMcpToolName(tool.name)
         ? { ccTool: tool.name as string, translateArgs: (a: Record<string, unknown>) => a, translateBack: (a: Record<string, unknown>) => a }
         : TOOL_MAP[name];
+      const properties = (tool.input_schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+      if (tool.name === 'grep' && properties?.limit !== undefined && properties.head_limit === undefined) {
+        mapping = {
+          ...mapping,
+          translateArgs: ({ limit, ...args }) => ({ ...args, ...(limit !== undefined ? { head_limit: limit } : {}) }),
+          // CC uses zero for unlimited; limit-based clients can clamp zero to one.
+          translateBack: ({ head_limit, ...args }) => ({ ...args, ...(head_limit !== undefined ? { limit: head_limit === 0 ? Number.MAX_SAFE_INTEGER : head_limit } : {}) }),
+        };
+      }
       if (mapping) {
         // In hybrid mode, clone the shared mapping and attach the
         // client-declared top-level field names from input_schema.

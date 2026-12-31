@@ -175,6 +175,50 @@ for (const pagination of [{ offset: 897, limit: 150 }, { offset: 0 }, { limit: 1
   check(`streaming read preserves pagination ${label}`, start?.data?.content_block?.name === 'read' && delta?.data?.delta?.partial_json === expected);
 }
 
+header('Grep limits match the client schema');
+
+for (const [name, field] of [['grep', 'limit'], ['grep', 'head_limit'], ['Grep', 'head_limit']]) {
+  for (const limit of [1, 0, undefined]) {
+    const common = { pattern: 'NEEDLE', path: '/tmp', glob: 'match-*.txt', output_mode: 'content' };
+    const clientInput = { ...common, ...(limit !== undefined ? { [field]: limit } : {}) };
+    const upstreamInput = { ...common, ...(limit !== undefined ? { head_limit: limit } : {}) };
+    const { body, toolMap: grepMap } = buildCCRequest({
+      ...clientBody,
+      tools: [clientBody.tools[0], { name, input_schema: { type: 'object', properties: { pattern: { type: 'string' }, [field]: { type: 'number' } }, required: ['pattern'] } }],
+      messages: [
+        { role: 'user', content: 'Search the files' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_grep', name, input: clientInput }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_grep', content: 'NEEDLE' }] },
+      ],
+    }, billingTag, cache1h, identity);
+    const expectedInput = { ...clientInput, ...(field === 'limit' && limit === 0 ? { limit: Number.MAX_SAFE_INTEGER } : {}) };
+    const label = `${name}/${field}/${limit}`;
+    const history = body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []).find(b => b.type === 'tool_use');
+    check(`grep history preserves limit ${label}`, JSON.stringify(history?.input) === JSON.stringify(upstreamInput));
+    const response = JSON.stringify({ content: [{ type: 'tool_use', id: 'toolu_grep', name: 'Grep', input: upstreamInput }] });
+    const result = JSON.parse(reverseMapResponse(response, grepMap)).content[0];
+    check(`non-streaming grep preserves limit ${label}`, result.name === name && JSON.stringify(result.input) === JSON.stringify(expectedInput));
+
+    const partial = JSON.stringify(upstreamInput);
+    const events = [
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_grep', name: 'Grep', input: {} } },
+      ...[partial.slice(0, 20), partial.slice(20)].map(partial_json => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } })),
+      { type: 'content_block_stop', index: 0 },
+    ];
+    const mapper = createStreamingReverseMapper(grepMap);
+    const decoder = new TextDecoder();
+    let output = '';
+    for (const event of events) {
+      output += decoder.decode(mapper.feed(new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)));
+    }
+    output += decoder.decode(mapper.end());
+    const parsed = parseSseEvents(output);
+    const start = parsed.find(e => e.data?.type === 'content_block_start');
+    const json = parsed.filter(e => e.data?.type === 'content_block_delta').map(e => e.data.delta.partial_json).join('');
+    check(`streaming grep preserves limit ${label}`, start?.data?.content_block?.name === name && json === JSON.stringify(expectedInput));
+  }
+}
+
 // ── Test 3: Streaming reverse map for Bash → process ──
 
 header('3. Streaming: Bash tool_use SSE → process with translated input');
